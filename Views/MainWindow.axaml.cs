@@ -1,8 +1,11 @@
+extern alias NeoForgePkg;
 using System.IO;
 using System.Diagnostics;
 using Avalonia.Interactivity;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -11,7 +14,12 @@ using CmlLib.Core;
 using CmlLib.Core.Auth;
 using CmlLib.Core.ProcessBuilder;
 using CmlLib.Core.VersionMetadata;
+using CmlLib.Core.Installer.Forge;
+using CmlLib.Core.ModLoaders.FabricMC;
+using CmlLib.Core.ModLoaders.QuiltMC;
+using NeoForgePkg::CmlLib.Core.Installer.NeoForge.Installers;
 using SukiUI.Controls;
+using NeoForgeInstallerAlias = NeoForgePkg::CmlLib.Core.Installer.NeoForge.NeoForgeInstaller;
 
 namespace EruLauncher.Views;
 
@@ -19,42 +27,52 @@ public partial class MainWindow : SukiWindow
 {
     private readonly MinecraftPath _path = new();
     private readonly MinecraftLauncher _launcher;
-    private Process _process;
+    private readonly ForgeInstaller _forgeInstaller;
+    private readonly NeoForgeInstallerAlias _neoForgeInstaller;
+    private readonly FabricInstaller _fabricInstaller;
+    private readonly QuiltInstaller _quiltInstaller;
+    private Process _process = new();
     private ProcessWrapper _processWrapper;
     private readonly EventHandler<ByteProgress>? _byteProgress;
-    private readonly EventHandler<string>? _outputReceived;
     private MLaunchOption _launchOption = new();
     private string _selectedVersion = "";
     private JsonObject _jsonObject = new();
     private readonly List<string> _versions = [];
     private readonly string _cacheDirectory;
     private readonly string _cacheFile;
+    private bool _isInstalled;
+    private IReadOnlyCollection<string> _fabricSupportedVersions = [];
+    private IReadOnlyCollection<string> _quiltSupportedVersions = [];
+    private readonly List<string> _forgeSupportedVersions = [];
+    private readonly List<string> _neoForgeSupportedVersions = [];
+    private VersionMetadataCollection _mcVersions = [];
 
     public MainWindow()
     {
         InitializeComponent();
+        _processWrapper = new(_process);
         _cacheDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".cache", "EruLauncher");
         _cacheFile = Path.Combine(_cacheDirectory, "user-cache.json");
-        _process = new();
-        _processWrapper = new(_process);
         _byteProgress = (_, progress) => LaunchButton.Content = $"Installing... {(int)(progress.ToRatio() * 100)}%";
-        _outputReceived = (_, _) => LaunchButton.Content = "Starting...";
         _launcher = new(_path);
-        _processWrapper.OutputReceived += _outputReceived;
-        _launcher.ByteProgressChanged += _byteProgress;
+        _forgeInstaller = new(_launcher);
+        _neoForgeInstaller = new(_launcher);
+        _fabricInstaller = new(new HttpClient());
+        _quiltInstaller = new(new HttpClient());
+        GetSupportedVersions();
         Opened += async (_, _) =>
         {
             Username.IsEnabled = false;
             McVersion.IsEnabled = false;
             ModLoader.IsEnabled = false;
-            VersionMetadataCollection versions = await _launcher.GetAllVersionsAsync();
+            _mcVersions = await _launcher.GetAllVersionsAsync();
             if (!File.Exists(_cacheFile))
                 _jsonObject = new()
                 {
                     ["Username"] = "",
-                    ["CurrentVersion"] = versions.LatestReleaseName,
+                    ["CurrentVersion"] = _mcVersions.LatestReleaseName,
                     ["ModLoader"] = "Vanilla"
                 };
             else
@@ -63,7 +81,7 @@ public partial class MainWindow : SukiWindow
                 _jsonObject = JsonNode.Parse(jsonString)!.AsObject();
 
                 _jsonObject["CurrentVersion"] = string.IsNullOrEmpty(_jsonObject["CurrentVersion"]?.ToString())
-                    ? versions.LatestReleaseName
+                    ? _mcVersions.LatestReleaseName
                     : _jsonObject["CurrentVersion"];
 
                 _jsonObject["ModLoader"] = string.IsNullOrEmpty(_jsonObject["ModLoader"]?.ToString())
@@ -72,9 +90,9 @@ public partial class MainWindow : SukiWindow
             }
 
 
-            foreach (IVersionMetadata version in versions)
+            foreach (IVersionMetadata version in _mcVersions)
             {
-                if (version.Type is "old_beta") break;
+                if (version.Type is "old_beta" or "old_alpha" or "local") continue;
                 _versions.Add(version.Name);
             }
 
@@ -84,9 +102,10 @@ public partial class MainWindow : SukiWindow
             McVersion.SelectedItem = _jsonObject["CurrentVersion"]?.ToString();
             McVersion.IsEnabled = true;
             ModLoader.ItemsSource = new List<string>
-                { "Vanilla", "Forge", "NeoForge", "Fabric", "Quilt", "LiteLoader" };
+                { "Vanilla", "Forge", "NeoForge", "Fabric", "Quilt" };
             ModLoader.SelectedItem = _jsonObject["ModLoader"]?.ToString();
             ModLoader.IsEnabled = true;
+            CheckFileExists(ModLoader.SelectedItem?.ToString()!);
         };
 
         Closing += (_, _) =>
@@ -138,15 +157,10 @@ public partial class MainWindow : SukiWindow
     {
         try
         {
+            if (McVersion.SelectedItem == null || LaunchButton.Content == null) return;
             if (string.IsNullOrEmpty(Username.Text))
             {
                 ShowDialog("Enter A Username!");
-                return;
-            }
-
-            if (McVersion.SelectedItem == null)
-            {
-                ShowDialog("Select A Valid Minecraft Version!");
                 return;
             }
 
@@ -156,15 +170,13 @@ public partial class MainWindow : SukiWindow
                 return;
             }
 
-            if (LaunchButton.Content == null || Username.Text == null) return;
-
             _jsonObject["Username"] = Username.Text;
             SaveCache();
 
             _launchOption = new()
             {
                 MaximumRamMb = 4096,
-                Session = MSession.CreateOfflineSession(Username.Text),
+                Session = MSession.CreateOfflineSession(Username.Text!),
                 GameLauncherName = "EruLauncher",
                 GameLauncherVersion = "0"
             };
@@ -196,40 +208,187 @@ public partial class MainWindow : SukiWindow
         LaunchButton.IsEnabled = isEnabled;
     }
 
-    private void OnVersionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        _selectedVersion = McVersion.SelectedItem?.ToString()!;
-        ConfigLaunchButton(File.Exists(_path.GetVersionJarPath(_selectedVersion)) ? "Play" : "Install & Play");
-        _jsonObject["CurrentVersion"] = _selectedVersion;
-        SaveCache();
-    }
-
-
     private async Task InstallAndPlay()
     {
-        if (LaunchButton.Content?.ToString() == "Play")
+        try
         {
+            if (ModLoader.SelectedItem is not string modLoader) return;
+            _launcher.ByteProgressChanged += _byteProgress;
+            _isInstalled = false;
+
+            if (LaunchButton.Content?.ToString() == "Play")
+            {
+                _isInstalled = true;
+                _launcher.ByteProgressChanged -= _byteProgress;
+                ConfigLaunchButton("Comparing Assets...");
+            }
+
+            McVersion.IsEnabled = false;
+            ModLoader.IsEnabled = false;
+            Username.IsEnabled = false;
+            LaunchButton.IsEnabled = false;
+            string version = _selectedVersion;
+
+            if (modLoader == "Forge")
+            {
+                version = await _forgeInstaller.Install(_selectedVersion, new ForgeInstallOptions()
+                {
+                    ByteProgress = new Progress<ByteProgress>(e =>
+                    {
+                        ConfigLaunchButton(_isInstalled
+                            ? "Comparing Assets..."
+                            : $"Installing Forge... {e.ToRatio() * 100}%", false);
+                    })
+                });
+            }
+            else if (modLoader == "Fabric")
+            {
+                ConfigLaunchButton(_isInstalled ? "Comparing Assets..." : "Installing Fabric...", false);
+                version = await _fabricInstaller.Install(_selectedVersion, _path);
+            }
+            else if (modLoader == "Quilt")
+            {
+                ConfigLaunchButton(_isInstalled ? "Comparing Assets..." : "Installing Quilt...", false);
+                version = await _quiltInstaller.Install(_selectedVersion, _path);
+            }
+            else if (modLoader == "NeoForge")
+            {
+                ConfigLaunchButton(_isInstalled ? "Comparing Assets..." : "Installing NeoForge...", false);
+                version = await _neoForgeInstaller.Install(_selectedVersion, new NeoForgeInstallOptions()
+                {
+                    ByteProgress = new Progress<ByteProgress>(e =>
+                    {
+                        ConfigLaunchButton(_isInstalled
+                            ? "Comparing Assets..."
+                            : $"Installing Forge... {e.ToRatio() * 100}%", false);
+                    })
+                });
+            }
+
+            await _launcher.InstallAsync(version);
             _launcher.ByteProgressChanged -= _byteProgress;
             LaunchButton.Content = "Starting...";
+            _process = await _launcher.BuildProcessAsync(version, _launchOption);
+            _processWrapper = new(_process);
+            _processWrapper.StartWithEvents();
+            _processWrapper.OutputReceived += (_, _) => ConfigLaunchButton("Quit");
+            await _processWrapper.WaitForExitTaskAsync();
+            ConfigLaunchButton("Play");
+            McVersion.IsEnabled = true;
+            ModLoader.IsEnabled = true;
+            Username.IsEnabled = true;
         }
-
-        LaunchButton.IsEnabled = false;
-        await _launcher.InstallAsync(_selectedVersion);
-        _launcher.ByteProgressChanged -= _byteProgress;
-        _process = await _launcher.BuildProcessAsync(_selectedVersion, _launchOption);
-        _processWrapper = new(_process);
-        _processWrapper.StartWithEvents();
-        _processWrapper.OutputReceived -= _outputReceived;
-        ConfigLaunchButton("Quit");
-        await _processWrapper.WaitForExitTaskAsync();
-        ConfigLaunchButton("Play");
+        catch (Exception)
+        {
+            ShowDialog("An Error Occured!");
+            //
+            ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
+            McVersion.IsEnabled = true;
+            ModLoader.IsEnabled = true;
+            Username.IsEnabled = true;
+        }
     }
 
     private void OnModLoaderChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ModLoader.SelectedItem == null) return;
+        try
+        {
+            if (ModLoader.SelectedItem is not string modLoader) return;
+            if (string.IsNullOrEmpty(_selectedVersion))
+                _selectedVersion = _jsonObject["CurrentVersion"]?.ToString()!;
 
-        _jsonObject["ModLoader"] = ModLoader.SelectedItem.ToString();
-        SaveCache();
+            CheckFileExists(modLoader);
+            CheckVersionSupported(modLoader);
+
+            _jsonObject["ModLoader"] = ModLoader.SelectedItem.ToString();
+            SaveCache();
+        }
+        catch (Exception)
+        {
+            // 
+        }
+    }
+
+    private void OnVersionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        try
+        {
+            if (ModLoader.SelectedItem is not string modLoader) return;
+            _selectedVersion = McVersion.SelectedItem?.ToString()!;
+
+            CheckFileExists(modLoader);
+            CheckVersionSupported(modLoader);
+
+            _jsonObject["CurrentVersion"] = _selectedVersion;
+            SaveCache();
+        }
+        catch (Exception)
+        {
+            // TODO handle exception
+        }
+    }
+
+    private void CheckSupport(IEnumerable<object> supportedVersions, string modLoader)
+    {
+        var enumerable = supportedVersions.ToList();
+        if (!enumerable.Contains(_selectedVersion) && ModLoader.Items.Contains(modLoader))
+            ConfigLaunchButton("Not Supported", false);
+        else if (enumerable.Contains(_selectedVersion) && !ModLoader.Items.Contains(modLoader))
+            ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
+    }
+    
+    private void CheckVersionSupported(string modLoader)
+    {
+        if (modLoader == "Fabric")
+            CheckSupport(_fabricSupportedVersions, modLoader);
+        else if (modLoader == "Quilt")
+            CheckSupport(_quiltSupportedVersions, modLoader);
+        else if (modLoader == "Forge")
+            CheckSupport(_forgeSupportedVersions, modLoader);
+        else if (modLoader == "NeoForge")
+            CheckSupport(_neoForgeSupportedVersions, modLoader);
+    }
+
+    private async void GetSupportedVersions()
+    {
+        try
+        {
+            _fabricSupportedVersions = await _fabricInstaller.GetSupportedVersionNames();
+            _quiltSupportedVersions = await _quiltInstaller.GetSupportedVersionNames();
+
+            foreach (IVersionMetadata mcVersion in _mcVersions)
+            {
+                if (mcVersion.Type == "snapshot") continue;
+                if (mcVersion.Name == "1.7.9") break;
+
+                _forgeSupportedVersions.Add(mcVersion.Name);
+            }
+
+            foreach (IVersionMetadata mcVersion in _mcVersions)
+            {
+                if (mcVersion.Type == "snapshot") continue;
+                if (mcVersion.Name == "1.20.1") break;
+
+                _neoForgeSupportedVersions.Add(mcVersion.Name);
+            }
+        }
+        catch (Exception)
+        {
+            // TODO handle exception
+        }
+    }
+
+    private void CheckFileExists(string modLoader)
+    {
+        string loader = modLoader.ToLowerInvariant();
+        _isInstalled = Directory.GetDirectories(_path.Versions)
+            .Select(Path.GetFileName)
+            .Any(folder =>
+                !string.IsNullOrEmpty(folder) &&
+                folder.Contains(loader, StringComparison.OrdinalIgnoreCase) &&
+                folder.Contains(_selectedVersion, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(_path.Versions, folder, $"{folder}.json")));
+
+        ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
     }
 }
