@@ -17,7 +17,6 @@ using CmlLib.Core.VersionMetadata;
 using CmlLib.Core.Installer.Forge;
 using CmlLib.Core.ModLoaders.FabricMC;
 using CmlLib.Core.ModLoaders.QuiltMC;
-using NeoForgePkg::CmlLib.Core.Installer.NeoForge.Installers;
 using SukiUI.Controls;
 using NeoForgeInstallerAlias = NeoForgePkg::CmlLib.Core.Installer.NeoForge.NeoForgeInstaller;
 
@@ -231,15 +230,8 @@ public partial class MainWindow : SukiWindow
 
             if (modLoader == "Forge")
             {
-                version = await _forgeInstaller.Install(_selectedVersion, new ForgeInstallOptions()
-                {
-                    ByteProgress = new Progress<ByteProgress>(e =>
-                    {
-                        ConfigLaunchButton(_isInstalled
-                            ? "Comparing Assets..."
-                            : $"Installing Forge... {e.ToRatio() * 100}%", false);
-                    })
-                });
+                ConfigLaunchButton(_isInstalled ? "Comparing Assets..." : "Installing Forge...", false);
+                version = await _forgeInstaller.Install(_selectedVersion);
             }
             else if (modLoader == "Fabric")
             {
@@ -254,15 +246,7 @@ public partial class MainWindow : SukiWindow
             else if (modLoader == "NeoForge")
             {
                 ConfigLaunchButton(_isInstalled ? "Comparing Assets..." : "Installing NeoForge...", false);
-                version = await _neoForgeInstaller.Install(_selectedVersion, new NeoForgeInstallOptions()
-                {
-                    ByteProgress = new Progress<ByteProgress>(e =>
-                    {
-                        ConfigLaunchButton(_isInstalled
-                            ? "Comparing Assets..."
-                            : $"Installing Forge... {e.ToRatio() * 100}%", false);
-                    })
-                });
+                version = await _neoForgeInstaller.Install(_selectedVersion);
             }
 
             await _launcher.InstallAsync(version);
@@ -271,7 +255,7 @@ public partial class MainWindow : SukiWindow
             _process = await _launcher.BuildProcessAsync(version, _launchOption);
             _processWrapper = new(_process);
             _processWrapper.StartWithEvents();
-            _processWrapper.OutputReceived += (_, _) => ConfigLaunchButton("Quit");
+            ConfigLaunchButton("Quit");
             await _processWrapper.WaitForExitTaskAsync();
             ConfigLaunchButton("Play");
             McVersion.IsEnabled = true;
@@ -336,7 +320,7 @@ public partial class MainWindow : SukiWindow
         else if (enumerable.Contains(_selectedVersion) && !ModLoader.Items.Contains(modLoader))
             ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
     }
-    
+
     private void CheckVersionSupported(string modLoader)
     {
         if (modLoader == "Fabric")
@@ -380,14 +364,19 @@ public partial class MainWindow : SukiWindow
 
     private void CheckFileExists(string modLoader)
     {
-        string loader = modLoader.ToLowerInvariant();
-        _isInstalled = Directory.GetDirectories(_path.Versions)
-            .Select(Path.GetFileName)
-            .Any(folder =>
-                !string.IsNullOrEmpty(folder) &&
-                folder.Contains(loader, StringComparison.OrdinalIgnoreCase) &&
-                folder.Contains(_selectedVersion, StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(Path.Combine(_path.Versions, folder, $"{folder}.json")));
+        if (modLoader == "Vanilla")
+            _isInstalled = File.Exists(_path.GetVersionJarPath(_selectedVersion));
+        else
+        {
+            string loader = modLoader.ToLowerInvariant();
+            _isInstalled = Directory.GetDirectories(_path.Versions)
+                .Select(Path.GetFileName)
+                .Any(folder =>
+                    !string.IsNullOrEmpty(folder) &&
+                    folder.Contains(loader, StringComparison.OrdinalIgnoreCase) &&
+                    folder.Contains(_selectedVersion, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(Path.Combine(_path.Versions, folder, $"{folder}.jar")));
+        }
 
         ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
     }
