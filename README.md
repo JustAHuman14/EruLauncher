@@ -1,4 +1,4 @@
-### "Eru" means "The One" in the language 'Quenya' created by J.R.R. Tolkien. 
+### "Eru" means "The One" in the language Quenya created by J.R.R. Tolkien. 
 
 #### Download - https://github.com/JustAHuman14/EruLauncher/releases/
 
