@@ -18,11 +18,14 @@
 
     <sukiUi:SukiWindow.Hosts>
         <sukiUi:SukiDialogHost Name="DialogHost" />
+        <sukiUi:SukiToastHost Name="ToastHost"/>
     </sukiUi:SukiWindow.Hosts>
-
-    <sukiUi:SukiSideMenu SidebarToggleEnabled="False">
+    <sukiUi:SukiSideMenu SidebarToggleEnabled="False" IsMenuExpanded="False">
         <sukiUi:SukiSideMenu.Items>
             <sukiUi:SukiSideMenuItem Margin="0,10,0,0" Header="Launcher">
+                <sukiUi:SukiSideMenuItem.Icon>
+                    <Image Source="avares://EruLauncher/Assets/minecraft.png" />
+                </sukiUi:SukiSideMenuItem.Icon>
                 <sukiUi:SukiSideMenuItem.PageContent>
                     <sukiUi:GlassCard
                         IsOpaque="True"

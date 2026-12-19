@@ -5,7 +5,9 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>EruLauncher</AssemblyName>
+    <Version>1.1.1</Version>
     <PublishSingleFile>true</PublishSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
     <SelfContained>true</SelfContained>
   </PropertyGroup>
 
@@ -28,5 +30,6 @@
     <PackageReference Include="CmlLib.Core.Installer.NeoForge" Version="4.0.1" Aliases="NeoForgePkg" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="SukiUI" Version="7.0.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

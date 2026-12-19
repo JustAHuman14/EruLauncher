@@ -17,15 +17,22 @@ using CmlLib.Core.VersionMetadata;
 using CmlLib.Core.Installer.Forge;
 using CmlLib.Core.ModLoaders.FabricMC;
 using CmlLib.Core.ModLoaders.QuiltMC;
+using CmlLib.Core.VersionLoader;
 using SukiUI.Controls;
+using SukiUI.Toasts;
 using NeoForgeInstallerAlias = NeoForgePkg::CmlLib.Core.Installer.NeoForge.NeoForgeInstaller;
 
 namespace EruLauncher.Views;
 
 public partial class MainWindow : SukiWindow
 {
+    private static readonly HttpClient HttpClient = new()
+    {
+        BaseAddress = new Uri("https://api.github.com/repos/justahuman14/erulauncher/releases/latest")
+    };
+
     private readonly MinecraftPath _path = new();
-    private readonly MinecraftLauncher _launcher;
+    private MinecraftLauncher _launcher;
     private readonly ForgeInstaller _forgeInstaller;
     private readonly NeoForgeInstallerAlias _neoForgeInstaller;
     private readonly FabricInstaller _fabricInstaller;
@@ -45,10 +52,14 @@ public partial class MainWindow : SukiWindow
     private readonly List<string> _forgeSupportedVersions = [];
     private readonly List<string> _neoForgeSupportedVersions = [];
     private VersionMetadataCollection _mcVersions = [];
+    private const string CurrentVersion = "v1.1";
+    public string TempDirectory = "";
+    public string TempFile = "";
 
     public MainWindow()
     {
         InitializeComponent();
+        WindowState = WindowState.Maximized;
         _processWrapper = new(_process);
         _cacheDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -60,13 +71,26 @@ public partial class MainWindow : SukiWindow
         _neoForgeInstaller = new(_launcher);
         _fabricInstaller = new(new HttpClient());
         _quiltInstaller = new(new HttpClient());
-        GetSupportedVersions();
         Opened += async (_, _) =>
         {
             Username.IsEnabled = false;
             McVersion.IsEnabled = false;
             ModLoader.IsEnabled = false;
-            _mcVersions = await _launcher.GetAllVersionsAsync();
+            ConfigLaunchButton("Loading...", false);
+            try
+            {
+                _mcVersions = await _launcher.GetAllVersionsAsync();
+            }
+            catch
+            {
+                MinecraftLauncherParameters parameters = MinecraftLauncherParameters.CreateDefault(_path);
+                parameters.VersionLoader = new LocalJsonVersionLoader(_path);
+                _launcher = new(parameters);
+                _mcVersions = await _launcher.GetAllVersionsAsync();
+            }
+
+            GetSupportedVersions();
+
             if (!File.Exists(_cacheFile))
                 _jsonObject = new()
                 {
@@ -88,7 +112,6 @@ public partial class MainWindow : SukiWindow
                     : _jsonObject["ModLoader"];
             }
 
-
             foreach (IVersionMetadata version in _mcVersions)
             {
                 if (version.Type is "old_beta" or "old_alpha" or "local") continue;
@@ -104,17 +127,66 @@ public partial class MainWindow : SukiWindow
                 { "Vanilla", "Forge", "NeoForge", "Fabric", "Quilt" };
             ModLoader.SelectedItem = _jsonObject["ModLoader"]?.ToString();
             ModLoader.IsEnabled = true;
+            ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
             CheckFileExists(ModLoader.SelectedItem?.ToString()!);
+            TempDirectory = Path.Combine(Directory.GetCurrentDirectory(), ".tmp");
+            TempFile = Path.Combine(TempDirectory, "release.txt");
+            if (!Directory.Exists(TempDirectory))
+                Directory.CreateDirectory(TempDirectory);
+
+            HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("EruLauncher/1.1.1");
+            HttpClient.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            var release = await HttpClient.GetStringAsync("");
+            File.WriteAllText(TempFile, release);
+            JsonObject releases;
+
+            await using (Stream stream = File.OpenRead(TempFile))
+            {
+                releases = JsonNode.Parse(stream)!.AsObject();
+            }
+
+            if (releases["name"]!.ToString() == CurrentVersion) return;
+
+            ToastHost.Manager = new SukiToastManager();
+            ToastHost.Manager.CreateToast()
+                .WithTitle("Update Available!")
+                .WithActionButton("Update",
+                    _ =>
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo()
+                            {
+                                FileName = "https://github.com/justahuman14/erulauncher/releases/latest",
+                                UseShellExecute = true
+                            });
+                        }
+                        catch (Exception)
+                        {
+                            ShowDialog("", "An Error Occured!");
+                        }
+                    })
+                .WithActionButton("Later", _ => { }, true)
+                .Queue();
         };
 
         Closing += (_, _) =>
         {
+            string tempDirectory = Path.Combine(Directory.GetCurrentDirectory(), ".tmp");
+
+            if (Directory.Exists(tempDirectory))
+            {
+                File.Delete(Path.Combine(tempDirectory, "release.txt"));
+                Directory.Delete(tempDirectory);
+            }
+
             _jsonObject = new()
             {
                 ["Username"] = Username.Text ?? "",
                 ["CurrentVersion"] = _selectedVersion,
                 ["ModLoader"] = ModLoader.SelectedItem?.ToString()
             };
+
 
             SaveCache();
         };
@@ -175,6 +247,7 @@ public partial class MainWindow : SukiWindow
             _launchOption = new()
             {
                 MaximumRamMb = 4096,
+                JvmArgumentOverrides = [new MArgument("-XX:StackShadowPages=32")],
                 Session = MSession.CreateOfflineSession(Username.Text!),
                 GameLauncherName = "EruLauncher",
                 GameLauncherVersion = "0"
@@ -270,6 +343,7 @@ public partial class MainWindow : SukiWindow
             McVersion.IsEnabled = true;
             ModLoader.IsEnabled = true;
             Username.IsEnabled = true;
+            _launcher.ByteProgressChanged -= _byteProgress;
         }
     }
 
@@ -312,25 +386,25 @@ public partial class MainWindow : SukiWindow
         }
     }
 
-    private void CheckSupport(IEnumerable<object> supportedVersions, string modLoader)
+    private void CheckSupport(IEnumerable<object> supportedVersions)
     {
         var enumerable = supportedVersions.ToList();
-        if (!enumerable.Contains(_selectedVersion) && ModLoader.Items.Contains(modLoader))
+        if (!enumerable.Contains(_selectedVersion))
             ConfigLaunchButton("Not Supported", false);
-        else if (enumerable.Contains(_selectedVersion) && !ModLoader.Items.Contains(modLoader))
+        else
             ConfigLaunchButton(_isInstalled ? "Play" : "Install & Play");
     }
 
     private void CheckVersionSupported(string modLoader)
     {
         if (modLoader == "Fabric")
-            CheckSupport(_fabricSupportedVersions, modLoader);
+            CheckSupport(_fabricSupportedVersions);
         else if (modLoader == "Quilt")
-            CheckSupport(_quiltSupportedVersions, modLoader);
+            CheckSupport(_quiltSupportedVersions);
         else if (modLoader == "Forge")
-            CheckSupport(_forgeSupportedVersions, modLoader);
+            CheckSupport(_forgeSupportedVersions);
         else if (modLoader == "NeoForge")
-            CheckSupport(_neoForgeSupportedVersions, modLoader);
+            CheckSupport(_neoForgeSupportedVersions);
     }
 
     private async void GetSupportedVersions()
