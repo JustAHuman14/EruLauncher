@@ -17,7 +17,6 @@ using CmlLib.Core.VersionMetadata;
 using CmlLib.Core.Installer.Forge;
 using CmlLib.Core.ModLoaders.FabricMC;
 using CmlLib.Core.ModLoaders.QuiltMC;
-using CmlLib.Core.VersionLoader;
 using SukiUI.Controls;
 using SukiUI.Toasts;
 using NeoForgeInstallerAlias = NeoForgePkg::CmlLib.Core.Installer.NeoForge.NeoForgeInstaller;
@@ -83,10 +82,7 @@ public partial class MainWindow : SukiWindow
             }
             catch
             {
-                MinecraftLauncherParameters parameters = MinecraftLauncherParameters.CreateDefault(_path);
-                parameters.VersionLoader = new LocalJsonVersionLoader(_path);
-                _launcher = new(parameters);
-                _mcVersions = await _launcher.GetAllVersionsAsync();
+                ShowDialog("Check You Internet Connection","An Error Occured!");
             }
 
             GetSupportedVersions();
