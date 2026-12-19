@@ -31,7 +31,7 @@ public partial class MainWindow : SukiWindow
     };
 
     private readonly MinecraftPath _path = new();
-    private MinecraftLauncher _launcher;
+    private readonly MinecraftLauncher _launcher;
     private readonly ForgeInstaller _forgeInstaller;
     private readonly NeoForgeInstallerAlias _neoForgeInstaller;
     private readonly FabricInstaller _fabricInstaller;
@@ -130,7 +130,7 @@ public partial class MainWindow : SukiWindow
             if (!Directory.Exists(TempDirectory))
                 Directory.CreateDirectory(TempDirectory);
 
-            HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("EruLauncher/1.1.1");
+            HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("EruLauncher/1.1");
             HttpClient.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             var release = await HttpClient.GetStringAsync("");
             File.WriteAllText(TempFile, release);
@@ -318,6 +318,7 @@ public partial class MainWindow : SukiWindow
                 version = await _neoForgeInstaller.Install(_selectedVersion);
             }
 
+            ConfigLaunchButton("Installing...", false);
             await _launcher.InstallAsync(version);
             _launcher.ByteProgressChanged -= _byteProgress;
             LaunchButton.Content = "Starting...";
